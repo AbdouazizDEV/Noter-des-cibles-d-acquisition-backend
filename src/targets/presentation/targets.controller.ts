@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse,
@@ -76,6 +76,7 @@ export class TargetsController {
   }
 
   @Post('import')
+  @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1_048_576 } }))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -101,6 +102,7 @@ export class TargetsController {
   }
 
   @Post(':id/enrich')
+  @HttpCode(HttpStatus.OK)
   @ApiOkResponse({
     type: EnrichResponse,
     description:

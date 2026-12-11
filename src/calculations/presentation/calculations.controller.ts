@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { ApiProtected } from '../../core/presentation/api-protected.decorator';
 import { CurrentUserParam } from '../../core/presentation/current-user.decorator';
@@ -32,6 +32,7 @@ export class CalculationsController {
   }
 
   @Post(':id/replay')
+  @HttpCode(HttpStatus.OK)
   @ApiOkResponse({
     type: ReplayResponse,
     description: 'Recalcul à partir des instantanés, sans écrire de nouveau calcul et sans lire les paramètres courants.',

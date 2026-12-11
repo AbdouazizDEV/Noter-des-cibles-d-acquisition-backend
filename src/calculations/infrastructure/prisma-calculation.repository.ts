@@ -36,7 +36,7 @@ export class PrismaCalculationRepository extends CalculationRepository {
     }
     const rows = await this.db.calculation.findMany({
       where: { targetId },
-      orderBy: { calculatedAt: 'desc' },
+      orderBy: [{ calculatedAt: 'desc' }, { id: 'desc' }],
     });
     return rows.map(toCalculation);
   }
