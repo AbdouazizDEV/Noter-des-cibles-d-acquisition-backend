@@ -9,7 +9,11 @@ import { UserRepository } from '../../identity/domain/user.repository';
 import { ListScoringParameters } from '../../scoring/application/list-scoring-parameters';
 import { UpdateScoringParameter } from '../../scoring/application/update-scoring-parameter';
 import { ScoringParameterRepository } from '../../scoring/domain/scoring-parameter.repository';
+import { CompanyRegistry } from '../../registry/domain/company-registry';
+import { FakeCompanyRegistry } from '../../registry/infrastructure/fake-company-registry';
+import { EnrichTarget } from '../../targets/application/enrich-target';
 import { GetTarget } from '../../targets/application/get-target';
+import { ImportTargets } from '../../targets/application/import-targets';
 import { ListTargets } from '../../targets/application/list-targets';
 import { TargetRepository } from '../../targets/domain/target.repository';
 import { DatabaseModule } from '../infrastructure/database/database.module';
@@ -32,6 +36,20 @@ import { UnitOfWork } from './unit-of-work';
       provide: GetTarget,
       useFactory: (targets: TargetRepository) => new GetTarget(targets),
       inject: [TargetRepository],
+    },
+    {
+      provide: ImportTargets,
+      useFactory: (unitOfWork: UnitOfWork) => new ImportTargets(unitOfWork),
+      inject: [UnitOfWork],
+    },
+    {
+      provide: CompanyRegistry,
+      useClass: FakeCompanyRegistry,
+    },
+    {
+      provide: EnrichTarget,
+      useFactory: (unitOfWork: UnitOfWork, registry: CompanyRegistry) => new EnrichTarget(unitOfWork, registry),
+      inject: [UnitOfWork, CompanyRegistry],
     },
     {
       provide: ListScoringParameters,
@@ -68,6 +86,9 @@ import { UnitOfWork } from './unit-of-work';
     AuthenticateUser,
     ListTargets,
     GetTarget,
+    ImportTargets,
+    EnrichTarget,
+    CompanyRegistry,
     ListScoringParameters,
     UpdateScoringParameter,
     RecalculateTarget,

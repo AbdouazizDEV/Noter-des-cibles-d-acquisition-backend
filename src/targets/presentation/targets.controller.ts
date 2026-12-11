@@ -1,16 +1,32 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { ApiBadRequestResponse, ApiNotFoundResponse, ApiOkResponse, ApiCreatedResponse, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBadRequestResponse,
+  ApiBody,
+  ApiConsumes,
+  ApiCreatedResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ListTargetCalculations } from '../../calculations/application/list-target-calculations';
 import { RecalculateTarget } from '../../calculations/application/recalculate-target';
 import {
   CalculationResponse,
   toCalculationResponse,
 } from '../../calculations/presentation/calculation.response';
+import { InvalidInputError } from '../../core/domain/domain-error';
 import { ApiProtected } from '../../core/presentation/api-protected.decorator';
 import { CurrentUserParam } from '../../core/presentation/current-user.decorator';
 import { CurrentUser } from '../../identity/domain/current-user';
+import { SimulationQuery } from '../../registry/presentation/simulation.query';
+import { EnrichTarget } from '../application/enrich-target';
 import { GetTarget } from '../application/get-target';
+import { ImportTargets } from '../application/import-targets';
 import { ListTargets } from '../application/list-targets';
+import { parseTargetCsv } from '../infrastructure/parse-target-csv';
+import { EnrichResponse } from './enrich.response';
+import { ImportResponse } from './import.response';
 import { ListTargetsQueryDto } from './list-targets.query';
 import {
   TargetDetailResponse,
@@ -29,6 +45,8 @@ export class TargetsController {
     private readonly getTarget: GetTarget,
     private readonly recalculateTarget: RecalculateTarget,
     private readonly listTargetCalculations: ListTargetCalculations,
+    private readonly importTargets: ImportTargets,
+    private readonly enrichTarget: EnrichTarget,
   ) {}
 
   @Get()
@@ -54,6 +72,53 @@ export class TargetsController {
       total: page.total,
       page: page.page,
       limit: page.limit,
+    };
+  }
+
+  @Post('import')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1_048_576 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary', description: 'CSV séparé par des virgules.' } },
+    },
+  })
+  @ApiOkResponse({
+    type: ImportResponse,
+    description: 'Lignes importées et lignes rejetées. Un SIREN déjà connu n\'est pas écrasé.',
+  })
+  @ApiBadRequestResponse({ description: 'Fichier absent, en-têtes invalides, ou paramètres de notation inutilisables.' })
+  async import(
+    @CurrentUserParam() actor: CurrentUser,
+    @UploadedFile() file?: { buffer: Buffer },
+  ): Promise<ImportResponse> {
+    if (file?.buffer === undefined) {
+      throw new InvalidInputError('Le fichier CSV est obligatoire.');
+    }
+    return this.importTargets.execute(actor, parseTargetCsv(file.buffer.toString('utf8')));
+  }
+
+  @Post(':id/enrich')
+  @ApiOkResponse({
+    type: EnrichResponse,
+    description:
+      "Complète uniquement l'effectif et le résultat net vides. Une panne enregistre ces champs comme indisponibles et crée un calcul.",
+  })
+  @ApiNotFoundResponse({ description: "Cible absente ou hors de l'entité de l'utilisateur." })
+  async enrich(
+    @CurrentUserParam() actor: CurrentUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: SimulationQuery,
+  ): Promise<EnrichResponse> {
+    const result = await this.enrichTarget.execute(actor, id, { simulateOutage: query.fail === 'true' });
+    return {
+      registryCalled: result.registryCalled,
+      filled: result.filled,
+      unavailable: result.unavailable,
+      target: toTargetDetail(result.target),
+      calculation: result.calculation === null ? null : toCalculationResponse(result.calculation),
     };
   }
 

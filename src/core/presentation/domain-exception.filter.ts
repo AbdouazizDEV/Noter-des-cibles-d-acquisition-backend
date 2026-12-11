@@ -6,6 +6,7 @@ import {
   UnauthenticatedError,
 } from '../domain/domain-error';
 import { DuplicateRecordError, PersistenceError } from '../domain/persistence-error';
+import { RegistryUnavailableError } from '../../registry/domain/registry-unavailable.error';
 import { ScoringError } from '../../scoring/domain/scoring-error';
 
 @Catch()
@@ -29,6 +30,9 @@ function mapException(exception: unknown): { status: number; message: string } {
   }
   if (exception instanceof UnauthenticatedError) {
     return { status: HttpStatus.UNAUTHORIZED, message: exception.message };
+  }
+  if (exception instanceof RegistryUnavailableError) {
+    return { status: HttpStatus.SERVICE_UNAVAILABLE, message: exception.message };
   }
   if (exception instanceof InvalidInputError || exception instanceof ScoringError) {
     return { status: HttpStatus.BAD_REQUEST, message: exception.message };

@@ -28,6 +28,7 @@ export function setupSwagger(app: INestApplication): void {
     .addTag('Cibles')
     .addTag('Notation')
     .addTag('Calculs')
+    .addTag('Registre')
     .addApiKey(
       {
         type: 'apiKey',
