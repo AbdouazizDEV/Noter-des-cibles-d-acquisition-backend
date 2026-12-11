@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+.env
+*.tsbuildinfo
+.idea/
+.vscode/
+Cas_pratique.pdf

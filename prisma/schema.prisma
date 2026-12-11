@@ -1,0 +1,155 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DataOrigin {
+  CSV
+  REGISTRY
+
+  @@map("data_origin")
+}
+
+enum RetrievalStatus {
+  PRESENT
+  MISSING
+  UNAVAILABLE
+
+  @@map("retrieval_status")
+}
+
+enum CriterionCode {
+  REVENUE
+  EMPLOYEE_COUNT
+  NAF_CODE
+  REGION
+  NET_INCOME
+
+  @@map("criterion_code")
+}
+
+enum ComparisonOperator {
+  BETWEEN_INCLUSIVE
+  STARTS_WITH_ANY
+  EQUALS
+  GREATER_THAN
+
+  @@map("comparison_operator")
+}
+
+model Entity {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(32)
+  name      String   @db.VarChar(120)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  users   User[]
+  targets Target[]
+
+  @@map("entities")
+}
+
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  entityId    String   @map("entity_id") @db.Uuid
+  token       String   @unique @db.VarChar(120)
+  displayName String   @map("display_name") @db.VarChar(120)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Restrict)
+
+  @@index([entityId])
+  @@map("users")
+}
+
+model Target {
+  id       String @id @default(uuid()) @db.Uuid
+  siren    String @unique @db.VarChar(9)
+  name     String @db.VarChar(200)
+  entityId String @map("entity_id") @db.Uuid
+
+  revenue                 Decimal?         @db.Decimal(14, 2)
+  revenueOrigin           DataOrigin?      @map("revenue_origin")
+  revenueObtainedAt       DateTime?        @map("revenue_obtained_at") @db.Timestamptz(3)
+  revenueRetrievalStatus  RetrievalStatus  @default(MISSING) @map("revenue_retrieval_status")
+
+  employeeCount                 Int?
+  employeeCountOrigin           DataOrigin?     @map("employee_count_origin")
+  employeeCountObtainedAt       DateTime?       @map("employee_count_obtained_at") @db.Timestamptz(3)
+  employeeCountRetrievalStatus  RetrievalStatus @default(MISSING) @map("employee_count_retrieval_status")
+
+  nafCode                 String?          @map("naf_code") @db.VarChar(10)
+  nafCodeOrigin           DataOrigin?      @map("naf_code_origin")
+  nafCodeObtainedAt       DateTime?        @map("naf_code_obtained_at") @db.Timestamptz(3)
+  nafCodeRetrievalStatus  RetrievalStatus  @default(MISSING) @map("naf_code_retrieval_status")
+
+  region                 String?          @db.VarChar(100)
+  regionOrigin           DataOrigin?      @map("region_origin")
+  regionObtainedAt       DateTime?        @map("region_obtained_at") @db.Timestamptz(3)
+  regionRetrievalStatus  RetrievalStatus  @default(MISSING) @map("region_retrieval_status")
+
+  netIncome                 Decimal?         @map("net_income") @db.Decimal(14, 2)
+  netIncomeOrigin           DataOrigin?      @map("net_income_origin")
+  netIncomeObtainedAt       DateTime?        @map("net_income_obtained_at") @db.Timestamptz(3)
+  netIncomeRetrievalStatus  RetrievalStatus  @default(MISSING) @map("net_income_retrieval_status")
+
+  latestScore        Decimal?  @map("latest_score") @db.Decimal(6, 2)
+  latestCompleteness Decimal?  @map("latest_completeness") @db.Decimal(6, 2)
+  latestCalculatedAt DateTime? @map("latest_calculated_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  entity       Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  calculations Calculation[]
+
+  @@index([entityId, latestScore])
+  @@index([entityId, latestCompleteness])
+  @@index([entityId, name])
+  @@map("targets")
+}
+
+model ScoringParameter {
+  id            String             @id @default(uuid()) @db.Uuid
+  criterion     CriterionCode      @unique
+  weight        Decimal            @db.Decimal(8, 2)
+  operator      ComparisonOperator
+  ruleConfig    Json               @map("rule_config")
+  active        Boolean            @default(true)
+  configVersion Int                @map("config_version")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("scoring_parameters")
+}
+
+/// Insert-only. A past calculation stays unchanged when a target or a parameter changes.
+model Calculation {
+  id                 String   @id @default(uuid()) @db.Uuid
+  targetId           String   @map("target_id") @db.Uuid
+  score              Decimal? @db.Decimal(6, 2)
+  completeness       Decimal  @db.Decimal(6, 2)
+  totalWeight        Decimal  @map("total_weight") @db.Decimal(8, 2)
+  knownWeight        Decimal  @map("known_weight") @db.Decimal(8, 2)
+  unknownWeight      Decimal  @map("unknown_weight") @db.Decimal(8, 2)
+  unavailableWeight  Decimal  @map("unavailable_weight") @db.Decimal(8, 2)
+  matchedWeight      Decimal  @map("matched_weight") @db.Decimal(8, 2)
+  calculable         Boolean
+  reason             String?  @db.VarChar(300)
+  parametersVersion  Int      @map("parameters_version")
+  inputSnapshot      Json     @map("input_snapshot")
+  criteriaSnapshot   Json     @map("criteria_snapshot")
+  parametersSnapshot Json     @map("parameters_snapshot")
+  calculatedAt       DateTime @default(now()) @map("calculated_at") @db.Timestamptz(3)
+
+  target Target @relation(fields: [targetId], references: [id], onDelete: Restrict)
+
+  @@index([targetId, calculatedAt])
+  @@map("calculations")
+}
