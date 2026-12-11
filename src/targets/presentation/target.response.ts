@@ -34,6 +34,13 @@ export class TargetSummaryResponse {
 
   @ApiProperty({ nullable: true, example: '2026-02-01T00:00:00.000Z' })
   latestCalculatedAt!: string | null;
+
+  @ApiProperty({
+    example: false,
+    description:
+      "Vrai lorsqu'un champ fourni par le registre est vide et indisponible. Le score est alors incomplet pour cette raison.",
+  })
+  registryUnavailable!: boolean;
 }
 
 export class TargetFieldsResponse {
@@ -80,7 +87,16 @@ export function toTargetSummary(target: Target): TargetSummaryResponse {
     latestScore: target.latestScore,
     latestCompleteness: target.latestCompleteness,
     latestCalculatedAt: toIso(target.latestCalculatedAt),
+    registryUnavailable: isRegistryUnavailable(target),
   };
+}
+
+function isRegistryUnavailable(target: Target): boolean {
+  return isEmptyUnavailable(target.employeeCount) || isEmptyUnavailable(target.netIncome);
+}
+
+function isEmptyUnavailable(field: FieldValue): boolean {
+  return (field.value === null || field.value.trim() === '') && field.retrievalStatus === 'UNAVAILABLE';
 }
 
 export function toTargetDetail(target: Target): TargetDetailResponse {
@@ -116,4 +132,5 @@ export const targetSummaryExample: TargetSummaryResponse = {
   latestScore: '100.00',
   latestCompleteness: '100.00',
   latestCalculatedAt: '2026-02-01T00:00:00.000Z',
+  registryUnavailable: false,
 };

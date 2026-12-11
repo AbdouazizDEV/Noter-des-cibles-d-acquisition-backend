@@ -1,12 +1,166 @@
 # Notation des cibles d'acquisition
 
-Backend du Groupe Poncelet. Il importe des entreprises candidates, les enrichit depuis un registre fictif, calcule un score et une complétude, et conserve chaque calcul pour pouvoir le rejouer plus tard.
+Backend du Groupe Poncelet. Il importe des entreprises candidates, complète les champs vides depuis un registre fictif, calcule un score et une complétude, et conserve chaque calcul pour pouvoir le rejouer plus tard.
 
-Deux entités, Horus et Strong, partagent les paramètres de notation. Chacune ne voit que ses cibles.
+Deux entités, Horus et Strong, partagent les paramètres de notation. Chacune ne voit que ses cibles. Le contrôle est fait dans l'API.
 
-## Architecture technique
+## Lancer le projet
 
-Monolithe modulaire NestJS. Le flux va de la présentation vers les cas d'utilisation, puis vers le domaine. PostgreSQL est derrière des repositories.
+Une commande construit l'API, démarre PostgreSQL, applique les migrations et charge le jeu de démonstration :
+
+```bash
+docker compose up --build
+```
+
+L'API écoute sur le port 3000. Swagger est sur [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
+
+Si un PostgreSQL local occupe déjà le port 5432, changer le mapping dans `docker-compose.yml`, par exemple `"5433:5432"`. L'URL interne du conteneur API reste `postgres:5432`.
+
+Avec un PostgreSQL déjà installé :
+
+```bash
+npm install
+cp .env.example .env
+npx prisma migrate deploy
+npm run prisma:seed
+npm start
+```
+
+`DATABASE_URL` se renseigne dans `.env`. Le modèle Docker est `postgresql://scoring:scoring@localhost:5432/scoring`. Un rôle local différent reste dans `.env`, jamais dans Git. Une variable `DATABASE_URL` déjà exportée dans le shell prend le pas sur `.env`.
+
+## Prérequis
+
+- Node.js 22 ou plus récent
+- npm
+- Docker, ou PostgreSQL 16 accessible localement
+
+## Variables d'environnement
+
+| Variable | Rôle |
+|---|---|
+| `PORT` | Port HTTP, 3000 par défaut |
+| `DATABASE_URL` | Connexion PostgreSQL |
+
+Le conteneur API reçoit `DATABASE_URL` depuis Compose. Il ne lit pas le `.env` de la machine.
+
+## Jeu de démonstration
+
+| Entité | Nom | Jeton |
+|---|---|---|
+| Horus | Analyste Horus | `horus-token` |
+| Strong | Analyste Strong | `strong-token` |
+
+L'en-tête est `X-USER-TOKEN`. Ces jetons sont fixes, locaux et fictifs. Il n'y a pas de route de connexion.
+
+Le seed crée cinq cibles et leur premier calcul. Ces chiffres sont ceux d'une base vide, avant tout enrichissement :
+
+| Cible | Entité | Score | Complétude |
+|---|---|---:|---:|
+| Alpha Logiciels | Horus | 100,00 | 100 |
+| Beta Conseil | Strong | 58,33 | 60 |
+| Gamma Data | Horus | 25,00 | 100 |
+| Delta Info | Horus | 100,00 | 70 |
+| Epsilon Web | Strong | 62,50 | 40 |
+
+Pour Delta, l'effectif et le résultat net sont vides : ces critères sont inconnus. La complétude de 70 vient de là. Elle ne signifie pas encore que le registre est en panne. Un second lancement du seed ne réécrit ni les cibles ni les paramètres déjà présents. Un SIREN déjà importé est refusé.
+
+## Documentation
+
+[http://localhost:3000/api/docs](http://localhost:3000/api/docs)
+
+Le bouton Authorize prend le jeton. `GET /registre/:siren` est public : c'est une source externe.
+
+Routes principales :
+
+| Méthode | Chemin | Rôle |
+|---|---|---|
+| `GET` | `/auth/me` | Profil de l'appelant |
+| `GET` | `/targets` | Cibles de son entité, score et complétude |
+| `POST` | `/targets/import` | Import CSV, champ `file` |
+| `POST` | `/targets/:id/enrich` | Complète les champs vides depuis le registre |
+| `POST` | `/targets/:id/recalculate` | Nouveau calcul avec les paramètres courants |
+| `GET` | `/targets/:id/calculations` | Historique, du plus récent au plus ancien |
+| `POST` | `/calculations/:id/replay` | Rejoue un calcul sans rien écrire |
+| `GET`, `PATCH` | `/scoring-parameters` | Lit ou modifie un poids ou un seuil |
+| `GET` | `/registre/:siren` | Effectif et résultat net fictifs |
+
+L'import, l'enrichissement et le rejeu répondent 200. Le recalcul répond 201. Un jeton absent ou inconnu répond 401. Une cible d'une autre entité répond 404, avec le message « Cible introuvable. ». Un SIREN déjà connu répond 409. `GET /registre/:siren?fail=true` répond 503. Le même `fail=true` sur l'enrichissement répond 200 : les champs encore vides deviennent indisponibles et un calcul est enregistré.
+
+```bash
+curl -H 'X-USER-TOKEN: horus-token' http://localhost:3000/auth/me
+curl -H 'X-USER-TOKEN: horus-token' http://localhost:3000/targets
+curl http://localhost:3000/registre/222222222
+curl http://localhost:3000/registre/222222222?fail=true
+```
+
+```bash
+curl -H 'X-USER-TOKEN: strong-token' \
+  -F 'file=@cibles.csv' \
+  http://localhost:3000/targets/import
+```
+
+```bash
+curl -X POST -H 'X-USER-TOKEN: strong-token' \
+  http://localhost:3000/targets/<id>/enrich
+curl -X POST -H 'X-USER-TOKEN: strong-token' \
+  'http://localhost:3000/targets/<id>/enrich?fail=true'
+```
+
+```bash
+curl -X POST -H 'X-USER-TOKEN: horus-token' \
+  http://localhost:3000/calculations/<id>/replay
+```
+
+## Calcul des scores
+
+Cinq critères, poids et seuils initiaux :
+
+| Critère | Poids | Correspond si |
+|---|---:|---|
+| Chiffre d'affaires | 30 | entre 500 000 € et 2 000 000 €, bornes incluses |
+| Effectif | 20 | entre 5 et 30 salariés, bornes incluses |
+| Code NAF | 25 | commence par 62 ou 63 |
+| Région | 15 | égale à Grand Est, après suppression des espaces |
+| Résultat net | 10 | strictement positif |
+
+```text
+score      = poids des critères qui correspondent / poids des critères connus × 100
+complétude = poids des critères connus / poids de tous les critères actifs × 100
+```
+
+Un critère connu correspond ou ne correspond pas. Un critère inconnu ou indisponible sort du score et du numérateur de la complétude. Un critère qui ne correspond pas reste au dénominateur du score. Les arrondis utilisent decimal.js, demi vers le haut, sur deux décimales. L'API renvoie donc `58.33` et `60.00`.
+
+S'il n'y a aucun critère connu, le score vaut `null`, la complétude vaut `0.00`, et le motif indique qu'aucun score n'est calculable. Il n'y a pas de division par zéro.
+
+Chaque cible expose `registryUnavailable`. Il est vrai quand l'effectif ou le résultat net est vide et que le registre n'a pas pu le fournir. L'interface compose alors la phrase du cahier des charges, par exemple « 100 % calculé sur 70 % des critères, incomplet parce que le registre est indisponible ».
+
+Les poids et les seuils sont en base. Les modifier ne relance aucun calcul. Un changement réel incrémente `configVersion` sur tous les paramètres. Un enregistrement identique ne change pas la version. La somme des poids actifs doit rester strictement positive.
+
+## Permissions
+
+Le jeton identifie l'utilisateur. L'entité est résolue côté serveur. La liste ne contient que les cibles de cette entité. Lire, modifier, enrichir ou recalculer une cible d'une autre entité répond 404, pour ne pas révéler qu'elle existe.
+
+Les paramètres de notation sont communs aux deux entités. Tout utilisateur authentifié peut les lire et les modifier.
+
+## Registre fictif
+
+`GET /registre/:siren` renvoie l'effectif et le résultat net. Le jeu couvre les cinq SIREN de démonstration. Un SIREN inconnu répond 404.
+
+L'enrichissement ne remplit que l'effectif et le résultat net, et seulement s'ils sont vides. Une valeur déjà présente, y compris celle du CSV, n'est pas écrasée. Chaque valeur obtenue garde l'origine `REGISTRY` et sa date.
+
+L'appel est abandonné au bout de deux secondes, sans nouvel essai. En cas de panne, aucune valeur fictive n'est écrite. Les champs encore vides passent à `UNAVAILABLE`, un nouveau calcul est stocké, et le reste de l'API continue de répondre. S'il ne manque ni l'effectif ni le résultat net, le registre n'est pas appelé et aucun calcul n'est ajouté.
+
+## Choix
+
+- NestJS 11 et Prisma 6, en CommonJS. Le moteur de score ne connaît ni NestJS ni Prisma.
+- Les ports sont des classes abstraites, parce que Nest a besoin d'un jeton d'injection. Les cas d'utilisation sont de simples classes branchées dans le module.
+- Une cible et son calcul initial sont écrits dans la même transaction. Les calculs suivants sont en insertion seule. Le rejeu relit les instantanés, jamais les paramètres courants.
+- `latest_score` et `latest_completeness` sont une copie de lecture, mise à jour dans la même transaction que le calcul.
+- Le SIREN fait exactement neuf chiffres, sans contrôle de Luhn : les SIREN de démonstration ne passeraient pas ce contrôle.
+- L'import est partiel. Les lignes valides de l'entité de l'appelant sont enregistrées. Les autres sont signalées et ignorées. L'en-tête attendu est `siren,nom,entite,chiffre_affaires,effectif,naf,region,resultat_net`.
+- L'appel au registre a lieu avant la transaction d'écriture, pour ne pas garder une transaction ouverte pendant le délai de deux secondes.
+
+## Architecture
 
 ```text
 src/
@@ -18,124 +172,13 @@ src/
   core/            transaction, garde, erreurs HTTP
 ```
 
-Le moteur `scoreTargets` ne connaît ni NestJS ni Prisma. Les ports sont des classes abstraites, car Nest a besoin d'un jeton d'injection. Les cas d'utilisation sont de simples classes branchées dans le module. Prisma, le parseur CSV et le registre fictif restent dans l'infrastructure.
+Le flux va de la présentation vers les cas d'utilisation, puis vers le domaine. PostgreSQL est derrière des repositories. Prisma, le parseur CSV et le registre fictif restent dans l'infrastructure.
 
-## Principes appliqués
+Cinq tables : `entities`, `users`, `targets`, `scoring_parameters`, `calculations`.
 
-- Une seule raison de changer par module : le calcul, la persistance et HTTP ne se mélangent pas.
-- Le domaine dépend d'abstractions (`TargetRepository`, `CompanyRegistry`, `UnitOfWork`), pas de Prisma.
-- Les détails remplaçables sont les adapters : repositories Prisma, registre fictif, lecture CSV.
-- Une cible et son calcul initial sont écrits dans la même transaction.
-- Les calculs sont en insertion seule. Un ancien score se rejoue depuis ses instantanés.
+Chaque champ noté porte sa valeur, son origine (`CSV` ou `REGISTRY`), sa date d'obtention et son état (`PRESENT`, `MISSING`, `UNAVAILABLE`). Le SIREN est unique pour tout le cabinet.
 
-## Stack
-
-Node.js 22, NestJS 11, TypeScript 5.9, PostgreSQL 16, Prisma 6, Jest, Supertest, Swagger, decimal.js.
-
-## Prérequis
-
-- Node.js 22 ou plus récent
-- PostgreSQL 16, en local ou via Docker
-- npm
-
-## Installation
-
-```bash
-npm install
-cp .env.example .env
-```
-
-Renseigner `DATABASE_URL` dans `.env`. Le modèle Docker utilise `postgresql://scoring:scoring@localhost:5432/scoring`. Un PostgreSQL déjà installé peut avoir un autre rôle : le mettre uniquement dans `.env`, jamais dans Git.
-
-```bash
-npx prisma migrate deploy
-npm run prisma:seed
-```
-
-## Démarrage
-
-Sans Docker :
-
-```bash
-npm start
-```
-
-Avec Docker, une seule commande construit l'API, démarre PostgreSQL, applique les migrations et charge le jeu de démonstration :
-
-```bash
-docker compose up --build
-```
-
-L'API écoute sur le port 3000. Si un PostgreSQL local occupe déjà le port 5432, le mapping de `docker-compose.yml` doit être changé, par exemple `"5433:5432"`. L'URL interne du conteneur API reste `postgres:5432`.
-
-## Variables d'environnement
-
-| Variable | Rôle |
-|---|---|
-| `PORT` | Port HTTP, 3000 par défaut |
-| `DATABASE_URL` | Connexion PostgreSQL |
-
-Le conteneur API reçoit `DATABASE_URL` depuis Compose. Il ne lit pas le `.env` de la machine.
-
-## Utilisateurs de démonstration
-
-| Entité | Nom | Jeton |
-|---|---|---|
-| Horus | Analyste Horus | `horus-token` |
-| Strong | Analyste Strong | `strong-token` |
-
-L'en-tête est `X-USER-TOKEN`. Ces jetons sont locaux et fictifs.
-
-Cinq cibles sont créées, avec un premier calcul :
-
-| Cible | Entité | Score | Complétude |
-|---|---|---:|---:|
-| Alpha Logiciels | Horus | 100,00 | 100 |
-| Beta Conseil | Strong | 58,33 | 60 |
-| Gamma Data | Horus | 25,00 | 100 |
-| Delta Info | Horus | 100,00 | 70 |
-| Epsilon Web | Strong | 62,50 | 40 |
-
-Un second lancement du seed ne réécrit ni les cibles ni les paramètres déjà présents.
-
-## Documentation Swagger
-
-[http://localhost:3000/api/docs](http://localhost:3000/api/docs)
-
-Le bouton Authorize prend le jeton. `GET /registre/:siren` est public : c'est une source externe.
-
-## Exemples d'appels
-
-```bash
-curl -H 'X-USER-TOKEN: horus-token' http://localhost:3000/auth/me
-curl -H 'X-USER-TOKEN: horus-token' http://localhost:3000/targets
-curl http://localhost:3000/registre/222222222
-curl http://localhost:3000/registre/222222222?fail=true
-```
-
-L'import attend un fichier `file` :
-
-```bash
-curl -H 'X-USER-TOKEN: strong-token' \
-  -F 'file=@cibles.csv' \
-  http://localhost:3000/targets/import
-```
-
-Enrichir une cible, puis simuler une panne :
-
-```bash
-curl -X POST -H 'X-USER-TOKEN: strong-token' \
-  http://localhost:3000/targets/<id>/enrich
-curl -X POST -H 'X-USER-TOKEN: strong-token' \
-  'http://localhost:3000/targets/<id>/enrich?fail=true'
-```
-
-Rejouer un calcul n'écrit rien :
-
-```bash
-curl -X POST -H 'X-USER-TOKEN: horus-token' \
-  http://localhost:3000/calculations/<id>/replay
-```
+`calculations` ne se met pas à jour. Chaque ligne garde le score, la version des paramètres et trois instantanés JSON : entrées, critères évalués, paramètres utilisés.
 
 ## Tests
 
@@ -145,44 +188,7 @@ PostgreSQL doit être joignable via `DATABASE_URL`.
 npm test
 ```
 
-La suite couvre le moteur, les permissions HTTP, le registre, l'import et l'historique des instantanés. `npm run test:e2e` ne lance que les tests HTTP.
-
-## Base de données
-
-Cinq tables : `entities`, `users`, `targets`, `scoring_parameters`, `calculations`.
-
-Chaque champ noté d'une cible porte sa valeur, son origine (`CSV` ou `REGISTRY`), sa date d'obtention et son état (`PRESENT`, `MISSING`, `UNAVAILABLE`). Le SIREN est unique pour tout le cabinet. `latest_score` et `latest_completeness` sont une copie de lecture, mise à jour dans la même transaction que le calcul.
-
-`calculations` ne se met pas à jour. Chaque ligne garde le score, la version des paramètres et trois instantanés JSON : entrées, critères évalués, paramètres utilisés.
-
-## Calcul des scores
-
-Seuls les critères actifs comptent.
-
-```text
-score      = poids des MATCH / poids des critères connus × 100
-complétude = poids des critères connus / poids actifs × 100
-```
-
-Un critère connu est `MATCH` ou `NO_MATCH`. `UNKNOWN` et `UNAVAILABLE` sortent du score et du numérateur de la complétude. `NO_MATCH` reste au dénominateur du score. Les arrondis utilisent decimal.js, demi vers le haut, sur deux décimales.
-
-S'il n'y a aucun critère connu, le score est nul, la complétude vaut `0.00`, et le résultat explique qu'aucun score n'est calculable.
-
-Poids initiaux : chiffre d'affaires 30, effectif 20, code NAF 25, région 15, résultat net 10. Les seuils sont en base, pas dans le moteur. Une modification de poids n'entraîne aucun recalcul.
-
-## Permissions
-
-Le jeton identifie l'utilisateur. L'entité est résolue côté serveur. La liste ne contient que les cibles de cette entité. Lire, recalculer ou enrichir une cible d'une autre entité répond **404**, pour ne pas révéler qu'elle existe. Un jeton absent ou inconnu répond **401**.
-
-Les paramètres de notation sont communs. Tout utilisateur authentifié peut les lire et les modifier.
-
-## Indisponibilité du registre
-
-Le registre ne fournit que l'effectif et le résultat net, et seulement s'ils sont vides. Une valeur déjà présente, y compris celle du CSV, n'est pas écrasée.
-
-L'appel est abandonné au bout de deux secondes, sans nouvel essai. `GET /registre/:siren?fail=true`, ou le même paramètre sur l'enrichissement, simule une panne. Les champs vides concernés passent à `UNAVAILABLE`. Aucune valeur fictive n'est enregistrée. Un nouveau calcul est quand même stocké, pour que le score explique l'incomplétude. Le reste de l'API continue de répondre.
-
-S'il ne manque ni l'effectif ni le résultat net, le registre n'est pas appelé.
+La suite couvre le moteur, y compris le cas où tous les critères sont inconnus, les permissions HTTP, le registre en panne, l'import et l'historique des instantanés. `npm run test:e2e` ne lance que les tests HTTP.
 
 ## Limites actuelles
 
@@ -192,7 +198,7 @@ S'il ne manque ni l'effectif ni le résultat net, le registre n'est pas appelé.
 - Pas de file d'attente ni de rôle plus fin que l'entité.
 - Docker publie PostgreSQL sur le port 5432 de la machine.
 
-## Améliorations possibles
+## Avec plus de temps
 
 Comptes et jetons à durée limitée, rôles de lecture et d'écriture, registre réel derrière le même port, import suivi en tâche de fond, et observation des pannes du registre.
 
